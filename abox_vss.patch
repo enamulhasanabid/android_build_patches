@@ -1,0 +1,44 @@
+From: iusmac <iusico.maxim@libero.it>
+Date: Mon, 22 Feb 2026 
+Subject: [PATCH] ASoC: samsung: abox: Defer probe if VSS base is not ready
+
+The samsung_abox_vss_probe() function calls shm_get_vss_base() to obtain
+the base address of the shared memory region used for VSS. If this
+region is not yet available (e.g., because the necessary driver hasn't
+probed), shm_get_vss_base() returns 0. Without a check, the driver would
+proceed to use this zero value, leading to a potential null pointer
+dereference when phys_to_virt() is called.
+
+Add a check for vss_base and return -EPROBE_DEFER when it is zero. This
+allows the probe to be retried later after the shared memory region has
+been properly set up. Additionally, store vss_base in a local variable
+to avoid calling shm_get_vss_base() twice.
+
+Signed-off-by: iusmac <iusico.maxim@libero.it>
+---
+ sound/soc/samsung/abox/abox_vss.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/samsung/abox/abox_vss.c b/sound/soc/samsung/abox/abox_vss.c
+index 270c65e50..6aee3f1f3 100644
+--- a/sound/soc/samsung/abox/abox_vss.c
++++ b/sound/soc/samsung/abox/abox_vss.c
+@@ -26,12 +26,17 @@ static int samsung_abox_vss_probe(struct platform_device *pdev)
+ 	if (IS_ENABLED(CONFIG_SHM_IPC)) {
+ 		struct device_node *np = dev->of_node;
+ 		void __iomem *magic_addr;
++		unsigned vss_base = shm_get_vss_base();
+ 
+ 		dev_dbg(dev, "%s\n", __func__);
+ 
++		if (!vss_base) {
++			return -EPROBE_DEFER;
++		}
++
+ 		of_property_read_u32(np, "magic_offset", &VSS_MAGIC_OFFSET);
+ 		dev_info(dev, "magic_offset = 0x%08X\n", VSS_MAGIC_OFFSET);
+-		magic_addr = phys_to_virt(shm_get_vss_base() + VSS_MAGIC_OFFSET);
++		magic_addr = phys_to_virt(vss_base + VSS_MAGIC_OFFSET);
+ 		writel(0, magic_addr);
+ 	} else
+ 		dev_info(dev, "%s(shm is disabled)\n", __func__);
